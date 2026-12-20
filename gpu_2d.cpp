@@ -53,12 +53,14 @@ Gpu2D::Gpu2D(Core *core, bool engine): core(core), engine(engine)
 
 uint32_t Gpu2D::rgb5ToRgb6(uint32_t color)
 {
-    // Convert an RGB5 value to an RGB6 value (the way the 2D engine does it)
-    // Also keep the extra bits because some of them are used to keep track of stuff
-    /*uint8_t r = ((color >>  0) & 0xFF) << 1;
-    uint8_t g = ((color >>  5) & 0xFF) << 1;
-    uint8_t b = ((color >> 10) & 0xFF) << 1;
-    return (color & 0xFFFC0000) | (0<<24)|(r << 16) | (g << 8) | b;*/
+    // Expand RGB5 channels into RGB6 without changing layer markers.
+    uint32_t r5 = (color >> 0) & 0x1F;
+    uint32_t g5 = (color >> 5) & 0x1F;
+    uint32_t b5 = (color >> 10) & 0x1F;
+    uint32_t r6 = (r5 << 1) | (r5 >> 4);
+    uint32_t g6 = (g5 << 1) | (g5 >> 4);
+    uint32_t b6 = (b5 << 1) | (b5 >> 4);
+    return (color & (BIT(25) | BIT(15) | BIT(24))) | (b6 << 12) | (g6 << 6) | r6;
 }
 
 void Gpu2D::drawGbaScanline(int line)
@@ -159,7 +161,7 @@ void Gpu2D::drawScanline(int line)
     for (int i = 0; i < 256; i++)
     {
         uint8_t enabled = BIT(5) | (dispCnt >> 8);
-        uint16_t *pixel = &framebuffer[line * 256 + i];
+        uint32_t pixel = U8TO16(palette, 0);
 
         // If the current pixel is in the bounds of a window, disable layers that are disabled in that window
         if (dispCnt & 0x0000E000) // Windows enabled
@@ -168,14 +170,14 @@ void Gpu2D::drawScanline(int line)
                 enabled &= winIn >> 0; // Window 0
             else if ((dispCnt & BIT(14)) && i >= winX1[1] && i < winX2[1] && line >= winY1[1] && line < winY2[1])
                 enabled &= winIn >> 8; // Window 1
-            else if ((dispCnt & BIT(15)) && (*pixel & BIT(24)))
+            else if ((dispCnt & BIT(15)) && (framebuffer[line * 256 + i] & BIT(15)))
                 enabled &= winOut >> 8; // Object window
             else
                 enabled &= winOut >> 0; // Outside of windows
         }
 
         // Set the topmost two pixels to the backdrop color (first palette index)
-        uint32_t pixel2 = *pixel = U8TO16(palette, 0);
+        uint32_t pixel2 = pixel;
         int blendBit = 5, blendBit2 = 5;
         int priority = 4, priority2 = 4;
 
@@ -183,7 +185,7 @@ void Gpu2D::drawScanline(int line)
         // Objects are higher priority than background layers, so the priority is given a little boost
         if ((enabled & BIT(4)) && (layers[4][i] & BIT(15)))
         {
-            *pixel = layers[4][i];
+            pixel = layers[4][i];
             blendBit = 4;
             priority = objPrio[i] - 1;
         }
@@ -191,19 +193,18 @@ void Gpu2D::drawScanline(int line)
         // Look for pixels in the background layers
         for (int j = 3; j >= 0; j--)
         {
-            // Update the topmost pixels if a higher priority pixel is found
             // 3D pixels (marked by bit 26) are special cases that have higher-precision alpha values
             if ((enabled & BIT(j)) && (layers[j][i] & ((layers[j][i] & BIT(26)) ? 0xFC0000 : BIT(15))))
             {
                 if ((bgCnt[j] & 0x0003) <= priority) // Higher than topmost
                 {
                     // Move the topmost pixel to the second topmost
-                    pixel2 = *pixel;
+                    pixel2 = pixel;
                     blendBit2 = blendBit;
                     priority2 = priority;
 
                     // Update the topmost pixel
-                    *pixel = layers[j][i];
+                    pixel = layers[j][i];
                     blendBit = j;
                     priority = (bgCnt[j] & 0x0003);
                 }
@@ -218,8 +219,8 @@ void Gpu2D::drawScanline(int line)
         }
 
         // Convert the pixels to 18-bit if they aren't 3D pixels that were already 18-bit
-        /*if (!(*pixel & BIT(26))) *pixel = rgb5ToRgb6(*pixel);
-        if (!(pixel2 & BIT(26))) pixel2 = rgb5ToRgb6(pixel2);*/
+        if (!(pixel & BIT(26))) pixel = rgb5ToRgb6(pixel);
+        if (!(pixel2 & BIT(26))) pixel2 = rgb5ToRgb6(pixel2);
 
         int mode = (bldCnt & 0x00C0) >> 6;
         bool blend = ((enabled & BIT(5)) && (bldCnt & BIT(blendBit)));
@@ -228,41 +229,47 @@ void Gpu2D::drawScanline(int line)
         // Semi-transparent objects and 3D are special cases that force alpha blending (marked by bits 25 and 26)
         // If special cases don't have a second target to blend with, they can fall back to brightness effects
         // Blending is done with 18-bit colors on the DS
-        if (((blend && mode == 1) || (*pixel & (BIT(25) | BIT(26)))) && (bldCnt & BIT(8 + blendBit2))) // Alpha blending
+        if (((blend && mode == 1) || (pixel & (BIT(25) | BIT(26)))) && (bldCnt & BIT(8 + blendBit2))) // Alpha blending
         {
-            if (*pixel & BIT(26)) // 3D
+            if (pixel & BIT(26)) // 3D
             {
-                int eva = ((*pixel >> 18) & 0x3F) + 1;
+                int eva = ((pixel >> 18) & 0x3F) + 1;
                 int evb = 64 - eva;
-                int r = ((*pixel >>  0) & 0x3F) * eva / 64 + ((pixel2 >>  0) & 0x3F) * evb / 64; if (r > 63) r = 63;
-                int g = ((*pixel >>  5) & 0x3F) * eva / 64 + ((pixel2 >>  5) & 0x3F) * evb / 64; if (g > 63) g = 63;
-                int b = ((*pixel >> 10) & 0x3F) * eva / 64 + ((pixel2 >> 10) & 0x3F) * evb / 64; if (b > 63) b = 63;
-                *pixel = (b << 10) | (g << 5) | r;
+                int r = ((pixel >>  0) & 0x3F) * eva / 64 + ((pixel2 >>  0) & 0x3F) * evb / 64; if (r > 63) r = 63;
+                int g = ((pixel >>  6) & 0x3F) * eva / 64 + ((pixel2 >>  6) & 0x3F) * evb / 64; if (g > 63) g = 63;
+                int b = ((pixel >> 12) & 0x3F) * eva / 64 + ((pixel2 >> 12) & 0x3F) * evb / 64; if (b > 63) b = 63;
+                pixel = (b << 12) | (g << 6) | r | BIT(26) | (((pixel >> 18) & 0x3F) << 18);
             }
             else
             {
                 int eva = (bldAlpha & 0x001F) >> 0; if (eva > 16) eva = 16;
                 int evb = (bldAlpha & 0x1F00) >> 8; if (evb > 16) evb = 16;
-                int r = ((*pixel >>  0) & 0x3F) * eva / 16 + ((pixel2 >>  0) & 0x3F) * evb / 16; if (r > 63) r = 63;
-                int g = ((*pixel >>  5) & 0x3F) * eva / 16 + ((pixel2 >>  5) & 0x3F) * evb / 16; if (g > 63) g = 63;
-                int b = ((*pixel >> 10) & 0x3F) * eva / 16 + ((pixel2 >> 10) & 0x3F) * evb / 16; if (b > 63) b = 63;
-                *pixel = (b << 10) | (g << 5) | r;
+                int r = ((pixel >>  0) & 0x3F) * eva / 16 + ((pixel2 >>  0) & 0x3F) * evb / 16; if (r > 63) r = 63;
+                int g = ((pixel >>  6) & 0x3F) * eva / 16 + ((pixel2 >>  6) & 0x3F) * evb / 16; if (g > 63) g = 63;
+                int b = ((pixel >> 12) & 0x3F) * eva / 16 + ((pixel2 >> 12) & 0x3F) * evb / 16; if (b > 63) b = 63;
+                pixel = ((b >> 1) << 10) | ((g >> 1) << 5) | (r >> 1) | BIT(15);
             }
         }
         else if (blend && mode == 2) // Brightness increase
         {
-            int r = (*pixel >>  0) & 0x3F; r += (63 - r) * bldY / 16;
-            int g = (*pixel >>  5) & 0x3F; g += (63 - g) * bldY / 16;
-            int b = (*pixel >> 10) & 0x3F; b += (63 - b) * bldY / 16;
-            *pixel = (b << 10) | (g << 5) | r;
+            int r = (pixel >>  0) & 0x3F; r += (63 - r) * bldY / 16;
+            int g = (pixel >>  6) & 0x3F; g += (63 - g) * bldY / 16;
+            int b = (pixel >> 12) & 0x3F; b += (63 - b) * bldY / 16;
+            pixel = (pixel & (BIT(25) | BIT(26))) | (b << 12) | (g << 6) | r;
         }
         else if (blend && mode == 3) // Brightness decrease
         {
-            int r = (*pixel >>  0) & 0x3F; r -= r * bldY / 16;
-            int g = (*pixel >>  5) & 0x3F; g -= g * bldY / 16;
-            int b = (*pixel >> 10) & 0x3F; b -= b * bldY / 16;
-            *pixel = (b << 10) | (g << 5) | r;
+            int r = (pixel >>  0) & 0x3F; r -= r * bldY / 16;
+            int g = (pixel >>  6) & 0x3F; g -= g * bldY / 16;
+            int b = (pixel >> 12) & 0x3F; b -= b * bldY / 16;
+            pixel = (pixel & (BIT(25) | BIT(26))) | (b << 12) | (g << 6) | r;
         }
+
+        uint16_t r5 = (pixel >> 1) & 0x1F;
+        uint16_t g5 = (pixel >> 7) & 0x1F;
+        uint16_t b5 = (pixel >> 13) & 0x1F;
+        uint16_t alpha = (pixel & (BIT(15) | BIT(25) | BIT(26))) ? BIT(15) : 0;
+        framebuffer[line * 256 + i] = alpha | (b5 << 10) | (g5 << 5) | r5;
     }
 }
 
@@ -274,7 +281,7 @@ void Gpu2D::finishScanline(int line)
         case 0: // Display off
         {
             // Fill the display with white
-            memset(&framebuffer[line * 256], 0xFF, 256 * sizeof(uint32_t));
+            memset(&framebuffer[line * 256], 0xFF, 256 * sizeof(uint16_t));
             break;
         }
 
@@ -300,26 +307,19 @@ void Gpu2D::finishScanline(int line)
     {
         case 1: // Up
         {
-            // Get the brightness factor
             int factor = (masterBright & 0x001F);
-            if (factor==0) break;
             if (factor > 16) factor = 16;
-
             for (int i = 0; i < 256; i++)
             {
-                // Extract the RGB values
                 uint16_t *pixel = &framebuffer[line * 256 + i];
-                uint8_t r = (*pixel >>  0) & 0x3F;
-                uint8_t g = (*pixel >>  5) & 0x3F;
-                uint8_t b = (*pixel >> 10) & 0x3F;
-
-                // Adjust the values and put them back
-                r += (63 - r) * factor / 16;
-                g += (63 - g) * factor / 16;
-                b += (63 - b) * factor / 16;
-                *pixel = (0 << 15) | (b << 10) | (g << 5) | r;
+                uint8_t r = (*pixel >> 0) & 0x1F;
+                uint8_t g = (*pixel >> 5) & 0x1F;
+                uint8_t b = (*pixel >> 10) & 0x1F;
+                r += (31 - r) * factor / 16;
+                g += (31 - g) * factor / 16;
+                b += (31 - b) * factor / 16;
+                *pixel = BIT(15) | (b << 10) | (g << 5) | r;
             }
-
             break;
         }
 
@@ -334,16 +334,15 @@ void Gpu2D::finishScanline(int line)
             {
                 // Extract the RGB values
                 uint16_t *pixel = &framebuffer[line * 256 + i];
-                uint8_t r = (*pixel >>  0) & 0x3F;
-                uint8_t g = (*pixel >>  5) & 0x3F;
-                uint8_t b = (*pixel >> 10) & 0x3F;
-                uint8_t a = (*pixel >> 15) & 0x2;
+                uint8_t r = (*pixel >> 0) & 0x1F;
+                uint8_t g = (*pixel >> 5) & 0x1F;
+                uint8_t b = (*pixel >> 10) & 0x1F;
 
                 // Adjust the values and put them back
                 r -= r * factor / 16;
                 g -= g * factor / 16;
                 b -= b * factor / 16;
-                *pixel =  (a << 15) | (b << 10) | (g << 5) | r;
+                *pixel = BIT(15) | (b << 10) | (g << 5) | r;
             }
 
             break;
@@ -356,9 +355,6 @@ void Gpu2D::drawText(int bg, int line)
     // If 3D is enabled, render it to BG0 in text mode
     if (bg == 0 && (dispCnt & BIT(3)))
     {
-        /*sceKernelDcacheWritebackInvalidateAll();
-		sceDmacMemcpy(layers[bg], core->gpu3DRenderer.getFramebuffer(line),  256 * sizeof(uint32_t));
-		sceKernelDcacheWritebackInvalidateAll();*/
         memcpy(layers[bg], core->gpu3DRenderer.getFramebuffer(line), 256 * sizeof(uint32_t));
         return;
     }
@@ -905,7 +901,7 @@ void Gpu2D::drawObjects(int line)
                     if (index && type == 2) // Object window
                     {
                         // Mark object window pixels with an extra bit, and don't draw anything
-                        framebuffer[line * 256 + offset] |= BIT(24);
+                        framebuffer[line * 256 + offset] |= BIT(15);
                     }
                     else
                     {
@@ -949,7 +945,7 @@ void Gpu2D::drawObjects(int line)
                     if (index && type == 2) // Object window
                     {
                         // Mark object window pixels with an extra bit, and don't draw anything
-                        framebuffer[line * 256 + offset] |= BIT(24);
+                        framebuffer[line * 256 + offset] |= BIT(15);
                     }
                     else
                     {
@@ -999,7 +995,7 @@ void Gpu2D::drawObjects(int line)
                 if (index && type == 2) // Object window
                 {
                     // Mark object window pixels with an extra bit, and don't draw anything
-                    framebuffer[line * 256 + offset] |= BIT(24);
+                    framebuffer[line * 256 + offset] |= BIT(15);
                 }
                 else
                 {
@@ -1040,7 +1036,7 @@ void Gpu2D::drawObjects(int line)
                 if (index && type == 2) // Object window
                 {
                     // Mark object window pixels with an extra bit, and don't draw anything
-                    framebuffer[line * 256 + offset] |= BIT(24);
+                    framebuffer[line * 256 + offset] |= BIT(15);
                 }
                 else
                 {

@@ -119,6 +119,8 @@ int ME_Core(int _core){
 
    for (int k = 0; k < 192;k++)
    {
+        if (core->gpu2D[core->SwapDisplayRender].readDispCnt() & BIT(3))
+            core->gpu3DRenderer.drawScanline(k);
         core->gpu2D[core->SwapDisplayRender].drawScanline(k);
         core->dma[0].trigger(2);
 

@@ -46,7 +46,7 @@ uint32_t Gpu3DRenderer::rgba5ToRgba6(uint32_t color)
     return (a << 18) | (b << 12) | (g << 6) | r;
 }
 
-uint16_t *Gpu3DRenderer::getFramebuffer(int line)
+uint32_t *Gpu3DRenderer::getFramebuffer(int line)
 {
     return &framebuffer[256 * line];
 }
@@ -136,7 +136,7 @@ void Gpu3DRenderer::drawScanline1(int line, int thread)
                 }
 
                 // Blend the fog with the pixel
-                uint16_t *pixel = &framebuffer[line * 256 + i];
+                uint32_t *pixel = &framebuffer[line * 256 + i];
                 uint8_t a = (((fog >> 18) & 0x3F) * density + ((*pixel >> 18) & 0x3F) * (128 - density)) / 128;
                 if (disp3DCnt & BIT(6)) // Only alpha
                 {
@@ -795,7 +795,7 @@ void Gpu3DRenderer::drawPolygon(int line, int thread, _Polygon *polygon)
             // 3D pixels are marked with an extra bit as an indicator for 2D blending
             if (color & 0xFC0000)
             {
-                uint16_t *pixel = &framebuffer[line * 256 + x];
+                uint32_t *pixel = &framebuffer[line * 256 + x];
                 uint8_t *attrib = &attribBuffer[thread][x];
 
                 if ((disp3DCnt & BIT(3)) && ((color & 0xFC0000) >> 18) < 0x3F) // Alpha blending

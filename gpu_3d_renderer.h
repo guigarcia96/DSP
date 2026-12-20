@@ -36,7 +36,7 @@ class Gpu3DRenderer
 
         void drawScanline(int line);
 
-        uint16_t *getFramebuffer(int line);
+        uint32_t *getFramebuffer(int line);
 
         uint16_t readDisp3DCnt() { return disp3DCnt; }
 
@@ -51,7 +51,7 @@ class Gpu3DRenderer
     private:
         Core *core;
 
-        uint16_t framebuffer[256 * 192 * 2] = {};
+        uint32_t framebuffer[256 * 192] = {};
         uint32_t depthBuffer[3][256] = {};
         uint8_t attribBuffer[3][256] = {};
         uint8_t stencilBuffer[3][256] = {};
