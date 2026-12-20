@@ -48,35 +48,35 @@ char * selectionToChar(int selection)
 
 bool getRomIcon(const char * filename, int i, int j)
 {
-    char rompath[256];
+    if (!filename || i < 0 || i >= 2 || j < 0 || j >= 3) return false;
+    char rompath[sizeof("ROMS/") + sizeof(((f_name*)0)->name)];
+    char title[0xD] = {};
 
-    char title[0xD];
-
-	strcpy(rompath, "ROMS/");
-	strcat(rompath, filename);
+	if (snprintf(rompath, sizeof(rompath), "ROMS/%s", filename) >= (int)sizeof(rompath)) return false;
 
     // Attempt to open the ROM
     FILE *rom = fopen(rompath, "rb");
     if (!rom) return false;
 
-    fread(title, sizeof(char), 0xC, rom);
+    if (fread(title, 1, 0xC, rom) != 0xC || fseek(rom, 0x68, SEEK_SET) != 0) {
+        fclose(rom);
+        return false;
+    }
+    title[0xC] = 0;
 
-    fseek(rom, 0, SEEK_SET);
-
-    // Get the icon offset
-    uint32_t offset;
-    fseek(rom, 0x68, SEEK_SET);
-    fread(&offset, sizeof(uint32_t), 1, rom);
-
-    // Get the icon data
-    uint8_t data[512];
-    fseek(rom, 0x20 + offset, SEEK_SET);
-    fread(data, sizeof(uint8_t), 512, rom);
-
-    // Get the icon palette
-    uint16_t palette[16];
-    fseek(rom, 0x220 + offset, SEEK_SET);
-    fread(palette, sizeof(uint16_t), 16, rom);
+    // Validate the icon header and all reads before decoding the texture.
+    uint32_t offset = 0;
+    if (fread(&offset, sizeof(offset), 1, rom) != 1 || fseek(rom, 0x20 + offset, SEEK_SET) != 0) {
+        fclose(rom);
+        return false;
+    }
+    uint8_t data[512] = {};
+    uint16_t palette[16] = {};
+    if (fread(data, 1, sizeof(data), rom) != sizeof(data) || fseek(rom, 0x220 + offset, SEEK_SET) != 0 ||
+        fread(palette, sizeof(uint16_t), 16, rom) != 16) {
+        fclose(rom);
+        return false;
+    }
 
     fclose(rom);
 
@@ -110,13 +110,18 @@ bool getRomIcon(const char * filename, int i, int j)
 }
 
 void GetRomIcon(const f_list * files, int page){
-
-    for (int i = 0; i < 2;i++){
-        for(int j = 0; j < 3; j++){
-           if (!getRomIcon(files->fname[((page-1)*6) + i*3 + j].name,i,j)) return;
+    if (!files || page < 1) return;
+    const int start = (page - 1) * 6;
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 3; j++) {
+            const int index = start + i * 3 + j;
+            if (index < files->cnt) getRomIcon(files->fname[index].name, i, j);
+            else {
+                menu[i][j].ClearIcon(0);
+                menu[i][j].SetIconName("");
+            }
         }
     }
-    
 }
 
 void DrawIcon(u16 x, u16 y, u8 line, u8 sprX, bool PointerOn) {
@@ -153,6 +158,13 @@ void GUI_Init(){
 
 void DrawROMList(const f_list * files, int page, int pos) {
 
+    if (!files) return;
+    const int maxPage = files->cnt > 0 ? (files->cnt + 5) / 6 : 1;
+    if (page < 1) page = 1;
+    if (page > maxPage) page = maxPage;
+    if (files->cnt > 0 && (pos < 0 || pos >= files->cnt - ((page - 1) * 6))) pos = 0;
+    if (files->cnt == 0) pos = -1;
+
     sceGuStart(GU_DIRECT, glist);
 
     sceGuEnable(GU_TEXTURE_2D);
@@ -167,7 +179,7 @@ void DrawROMList(const f_list * files, int page, int pos) {
 
     oldPos = pos;
 
-    for (int i = 0; i + ((page-1)*6) < files->cnt && i < 6; i++){
+    for (int i = 0; files->cnt > 0 && i + ((page-1)*6) < files->cnt && i < 6; i++){
 
         const int r = (i+1)/4; 
         const int c = i%3; 

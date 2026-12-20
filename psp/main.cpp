@@ -83,29 +83,35 @@ f_list filelist;
 
 int selpos=0;
 
-void WriteLog(char* msg)
+void WriteLog(const char* msg)
 {
-	FILE* fd;
-	fd = fopen("log.txt", "a");
-	fprintf(fd, "%s\n", msg);
+	FILE* fd = fopen("log.txt", "a");
+	if (!fd) return;
+	fprintf(fd, "%s\n", msg ? msg : "");
 	fclose(fd);
 }
 
 void ROM_CHOOSER()
 {
-	SceCtrlData pad,oldPad;
+	SceCtrlData pad = {}, oldPad = {};
+	rom_filename[0] = 0;
+	selpos = 0;
 
 	ClearFileList(&filelist);
  
 	GetFileList(filelist, "ROMS");
+	if (filelist.cnt == 0) {
+		pspDebugScreenSetXY(0, 0);
+		pspDebugScreenPrintf("No NDS ROMs found in ROMS/\nPress TRIANGLE to exit.");
+	}
 
     pspDebugScreenSetXY(0,0);
 
-	int cnt;
-	long tm;
 	while(1){
+		if (filelist.cnt <= 0) selpos = 0;
+		else if (selpos >= filelist.cnt) selpos = filelist.cnt - 1;
 
-		DrawROMList(&filelist,(selpos/6) + 1,selpos%6);
+		DrawROMList(&filelist, filelist.cnt > 0 ? (selpos / 6) + 1 : 1, filelist.cnt > 0 ? selpos % 6 : -1);
 
 		if(sceCtrlPeekBufferPositive(&pad, 1))
 		{
@@ -115,15 +121,16 @@ void ROM_CHOOSER()
 			      sceKernelExitGame();
 				}
 
-				if(pad.Buttons & PSP_CTRL_CROSS)
+				if((pad.Buttons & PSP_CTRL_CROSS) && filelist.cnt > 0 && selpos >= 0 && selpos < filelist.cnt)
 				{
-				 sprintf(rom_filename,"ROMS/%s\0",filelist.fname[selpos].name);
-				 break;
+				 if (snprintf(rom_filename, sizeof(rom_filename), "ROMS/%s", filelist.fname[selpos].name) < (int)sizeof(rom_filename) && rom_filename[0] != 0)
+				     break;
+				 rom_filename[0] = 0;
 				}
 
 				if(pad.Buttons & PSP_CTRL_TRIANGLE)
 				{
-				 sprintf(rom_filename,"","");
+				 rom_filename[0] = 0;
 				 break;
 				}
 
@@ -140,27 +147,22 @@ void ROM_CHOOSER()
 				}
 
 				if(pad.Buttons & PSP_CTRL_LEFT){
-					//selpos -= 24;
-					selpos -= 1;
-					if(selpos < 0)selpos=0;
+					if (filelist.cnt > 0 && selpos > 0) selpos--;
 				}
 				if(pad.Buttons & PSP_CTRL_RIGHT){
-					//selpos += 24;
-					selpos += 1;
-					if(selpos >= filelist.cnt -1)selpos=filelist.cnt-1;
+					if (filelist.cnt > 0 && selpos < filelist.cnt - 1) selpos++;
 				}
 			
 				if(pad.Buttons & PSP_CTRL_UP){
-					selpos-= 3;
+					if (filelist.cnt > 0) selpos -= 3;
 					if(selpos < 0)selpos=0;
 				}
 				if(pad.Buttons & PSP_CTRL_DOWN){
-					selpos += 3;
-					if(selpos >= filelist.cnt -1)selpos=filelist.cnt-1;
+					if (filelist.cnt > 0) { selpos += 3; if (selpos >= filelist.cnt) selpos = filelist.cnt - 1; }
 				}
 
 			}
-			oldPad = pad;
+				oldPad = pad;
 		}
 	}
 }
@@ -291,6 +293,17 @@ int main() {
   GUI_Init();
  
   ROM_CHOOSER();
+  if (rom_filename[0] == 0) {
+      sceKernelExitGame();
+      return 0;
+  }
+  FILE* selectedRom = fopen(rom_filename, "rb");
+  if (!selectedRom) {
+      WriteLog("Selected ROM could not be opened");
+      sceKernelExitGame();
+      return 1;
+  }
+  fclose(selectedRom);
 
   core = new Core(rom_filename);
 

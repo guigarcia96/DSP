@@ -40,21 +40,22 @@ public:
 	}
 
 	void SetIconName(const char* Name) {
-		
-		if (*Name == '.')
-			strcpy(RomName, "Homebrew");
-		else
-			strcpy(RomName, Name);
-		
-		RomName[11] = 0;
+		if (!Name) Name = "";
+		const char* source = (*Name == '.') ? "Homebrew" : Name;
+		const size_t length = strlen(source);
+		const size_t copyLength = length < sizeof(RomName) - 1 ? length : sizeof(RomName) - 1;
+		memcpy(RomName, source, copyLength);
+		RomName[copyLength] = 0;
 	}
 	void SetDevName(const char* Name) {
-		strcpy(Developer, Name);
-		Developer[63] = 0;
+		if (!Name) Name = "";
+		strncpy(Developer, Name, sizeof(Developer) - 1);
+		Developer[sizeof(Developer) - 1] = 0;
 	}
 	void SetFileName(const char* Name) {
-		strcpy(Filename, Name);
-		Filename[127] = 0;
+		if (!Name) Name = "";
+		strncpy(Filename, Name, sizeof(Filename) - 1);
+		Filename[sizeof(Filename) - 1] = 0;
 	}
 
 	void ClearIcon(u16 color) {
@@ -89,7 +90,7 @@ static void ClearFileList(f_list * filelist){
 }
 
 
-static int HasExtension(char *filename){
+static int HasExtension(const char *filename){
 	if(filename[strlen(filename)-4] == '.'){
 		return 1;
 	}
@@ -98,10 +99,12 @@ static int HasExtension(char *filename){
 
 
 static void GetExtension(const char *srcfile,char *outext){
-	if(HasExtension((char *)srcfile)){
-		strcpy(outext,srcfile + strlen(srcfile) - 3);
+	if (!outext) return;
+	if(HasExtension(srcfile)){
+		strncpy(outext,srcfile + strlen(srcfile) - 3, 3);
+		outext[3] = 0;
 	}else{
-		strcpy(outext,"");
+		outext[0] = 0;
 	}
 }
 
@@ -143,8 +146,12 @@ static void GetFileList(f_list &filelist, const char *root) {
 DIR *dir; struct dirent *ent;
 if ((dir = opendir (root)) != NULL) {
   while ((ent = readdir (dir)) != NULL) {
+    if (filelist.cnt >= (int)(sizeof(filelist.fname) / sizeof(filelist.fname[0]))) break;
+    if (ent->d_name[0] == '.') continue;
     if(getExtId(ent->d_name)!= EXT_UNKNOWN){
-				strcpy(filelist.fname[filelist.cnt].name,ent->d_name);
+				size_t nameLength = strnlen(ent->d_name, sizeof(filelist.fname[filelist.cnt].name) - 1);
+				memcpy(filelist.fname[filelist.cnt].name, ent->d_name, nameLength);
+				filelist.fname[filelist.cnt].name[nameLength] = 0;
 				filelist.cnt++;
 				}
   }
