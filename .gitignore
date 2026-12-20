@@ -1,0 +1,13 @@
+# Build outputs
+*.o
+*.d
+*.elf
+*.pbp
+*.sfo
+psp/EBOOT.PBP
+psp/PARAM.SFO
+
+# Runtime files
+log.txt
+ROMS/
+*.sav

@@ -1,8 +1,9 @@
-/* main.c - this file is part of DeSmuME
+/* main.cpp - this file is part of DeSmuME
  *
  * Copyright (C) 2006-2015 DeSmuME Team
  * Copyright (C) 2007 Pascal Giard (evilynux)
- * Used under fair use by the DSonPSP team, 2019
+ * PSP port portions by the DSonPSP team, 2019
+ * Adapted for NooDS-PSP and DSP
  *
  * This file is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -36,7 +37,7 @@
 #include <pspsuspend.h>
 #include <pspkernel.h>
 
-PSP_MODULE_INFO("NooDSPSP", 0, 1, 0);
+PSP_MODULE_INFO("DSP", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_VFPU | THREAD_ATTR_USER);
 
 #include <unistd.h>

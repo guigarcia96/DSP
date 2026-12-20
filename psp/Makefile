@@ -1,4 +1,4 @@
-TARGET = NooDS
+TARGET = DSP
 
 PSP_LARGE_MEMORY = 1
 SRCDIR = ..
@@ -46,7 +46,7 @@ LIBS  =  -lME -lpspdmac -lpspirkeyb -lpspwlan -lpspgum -lpspgu -lpsppower -lfree
 LIBS +=  -lpspaudiolib -lvorbisidec -logg
 
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = NooDS
+PSP_EBOOT_TITLE = DSP
 
 include $(PSPSDK)/lib/build.mak
 
