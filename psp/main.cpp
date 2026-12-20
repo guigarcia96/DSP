@@ -37,6 +37,8 @@
 #include <pspdisplay.h>
 #include <pspsuspend.h>
 #include <pspkernel.h>
+#include <pspaudio.h>
+#include <atomic>
 
 PSP_MODULE_INFO("DSP", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_VFPU | THREAD_ATTR_USER);
@@ -246,10 +248,104 @@ int selectionToSize(int selection)
 }
 
 
+static constexpr int AUDIO_SAMPLES = 512;
+static std::atomic<bool> audioRunning{false};
+static SceUID audioThreadId = -1;
+static int audioChannel = -1;
+static uint32_t audioOutBuf[AUDIO_SAMPLES];
+static uint32_t audioInBuf[AUDIO_SAMPLES];
+
+static int audioThreadFunc(SceSize args, void *argp)
+{
+    (void)args;
+    (void)argp;
+
+    // Resample SPU (~32768 Hz) to PSP hardware output (44100 Hz) using 16.16 fixed-point phase
+    const uint32_t phaseStep = (uint32_t)(((uint64_t)32768 << 16) / 44100);
+    uint32_t phase = 0;
+    int inIndex = 0;
+    int inCount = 0;
+    uint32_t currentSample = 0;
+
+    while (audioRunning.load(std::memory_order_acquire))
+    {
+        if (core)
+        {
+            for (int i = 0; i < AUDIO_SAMPLES; i++)
+            {
+                if (inIndex >= inCount)
+                {
+                    inCount = (AUDIO_SAMPLES * 32768) / 44100 + 2;
+                    if (inCount > AUDIO_SAMPLES) inCount = AUDIO_SAMPLES;
+                    core->spu.readSamples(audioInBuf, inCount);
+                    inIndex = 0;
+                }
+
+                currentSample = audioInBuf[inIndex];
+                audioOutBuf[i] = currentSample;
+
+                phase += phaseStep;
+                while (phase >= (1u << 16))
+                {
+                    phase -= (1u << 16);
+                    inIndex++;
+                }
+            }
+        }
+        else
+        {
+            memset(audioOutBuf, 0, sizeof(audioOutBuf));
+        }
+
+        sceAudioOutputBlocking(audioChannel, PSP_AUDIO_VOLUME_MAX, audioOutBuf);
+    }
+
+    return 0;
+}
+
+static void startAudio()
+{
+    audioChannel = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, AUDIO_SAMPLES, PSP_AUDIO_FORMAT_STEREO);
+    if (audioChannel < 0)
+        return;
+
+    audioRunning.store(true, std::memory_order_release);
+    audioThreadId = sceKernelCreateThread("dsp_audio", audioThreadFunc, 0x12, 0x4000, PSP_THREAD_ATTR_USER, nullptr);
+    if (audioThreadId >= 0)
+    {
+        sceKernelStartThread(audioThreadId, 0, nullptr);
+    }
+    else
+    {
+        audioRunning.store(false, std::memory_order_release);
+        sceAudioChRelease(audioChannel);
+        audioChannel = -1;
+    }
+}
+
+static void stopAudio()
+{
+    audioRunning.store(false, std::memory_order_release);
+    if (audioThreadId >= 0)
+    {
+        SceUInt timeout = 500000;
+        sceKernelWaitThreadEnd(audioThreadId, &timeout);
+        sceKernelDeleteThread(audioThreadId);
+        audioThreadId = -1;
+    }
+    if (audioChannel >= 0)
+    {
+        sceAudioChRelease(audioChannel);
+        audioChannel = -1;
+    }
+}
+
 void runCore(void *args)
 {
     if (saveSizeChanged)
         core->cartridge.resizeNdsSave(selectionToSize(memory));
+
+    startAudio();
 
     auto lastSaveTime = std::chrono::steady_clock::now();
 
@@ -266,7 +362,8 @@ void runCore(void *args)
         }
     }
 
-    // Stop the Media Engine, flush the save and destroy the core before exiting
+    // Stop audio and the Media Engine, flush the save and destroy the core before exiting
+    stopAudio();
     KILL_ME();
     core->cartridge.writeSave();
     delete core;

@@ -43,81 +43,43 @@ const int16_t Spu::adpcmTable[] =
 
 Spu::Spu(Core *core): core(core)
 {
-    // Mark the buffer as not ready
-    ready = false;
 }
 
 Spu::~Spu()
 {
-    // Free the buffers
-    //delete[] bufferIn;
-    //delete[] bufferOut;
+}
+
+void Spu::readSamples(uint32_t *out, int count)
+{
+    if (!out || count <= 0) return;
+
+    size_t r = readPos.load(std::memory_order_relaxed);
+    size_t w = writePos.load(std::memory_order_acquire);
+
+    for (int i = 0; i < count; i++)
+    {
+        if (r != w)
+        {
+            uint32_t sample = ringBuffer[r];
+            r = (r + 1) & RING_BUFFER_MASK;
+            out[i] = sample;
+            lastSample = sample;
+        }
+        else
+        {
+            // Pad with the last played sample to prevent crackles on underrun
+            out[i] = lastSample;
+        }
+    }
+
+    readPos.store(r, std::memory_order_release);
 }
 
 uint32_t *Spu::getSamples(int count)
 {
-    uint32_t *out = nullptr;
-    /*// Initialize the buffers
-    if (bufferSize != count)
-    {
-        delete[] bufferIn;
-        delete[] bufferOut;
-        bufferIn  = new uint32_t[count];
-        bufferOut = new uint32_t[count];
-        bufferSize = count;
-        bufferPointer = 0;
-    }
-
-    bool wait;
-
-    // If FPS limit is enabled, try to wait until the buffer is filled
-    // If the emulation isn't full speed, waiting would starve the audio buffer
-    // So if it's taking too long, just let it play an empty buffer
-    if (Settings::getFpsLimiter() == 2) // Accurate
-    {
-        std::chrono::steady_clock::time_point waitTime = std::chrono::steady_clock::now();
-        wait = false;
-
-        // Use a while loop to constantly check if the wait condition has been satisfied
-        // This is wasteful, but ensures a swift break from the wait state
-        while (!ready.load())
-        {
-            if (std::chrono::steady_clock::now() - waitTime > std::chrono::microseconds(1000000 / 60))
-            {
-                wait = true;
-                break;
-            }
-        }
-    }
-    else // Disabled/Light
-    {
-        // Use a condition variable to save CPU cycles
-        // This might take longer than expected due to the OS scheduler and other factors
-        std::unique_lock<std::mutex> lock(mutex2);
-        wait = !cond2.wait_for(lock, std::chrono::microseconds(1000000 / 60), [&]{ return ready.load(); });
-    }
-
+    if (count <= 0) return nullptr;
     uint32_t *out = new uint32_t[count];
-    
-    if (wait)
-    {
-        // Fill the output buffer with the last played sample to prevent crackles when running slow
-        for (int i = 0; i < count; i++)
-            out[i] = bufferOut[count - 1];
-    }
-    else
-    {
-        // Fill the output buffer with new data
-        memcpy(out, bufferOut, count * sizeof(uint32_t));
-    }
-
-    // Signal that the buffer was played
-    {
-        std::lock_guard<std::mutex> guard(mutex1);
-        ready.store(false);
-        cond1.notify_one();
-    }
-*/
+    readSamples(out, count);
     return out;
 }
 
@@ -379,19 +341,21 @@ void Spu::runGbaSample()
     sampleLeft  = (sampleLeft  - 0x200) << 5;
     sampleRight = (sampleRight - 0x200) << 5;
 
-    if (bufferSize == 0) return;
+    uint32_t sample = ((uint32_t)(sampleRight & 0xFFFF) << 16) | (uint32_t)(sampleLeft & 0xFFFF);
 
-    // Write the samples to the buffer
-    bufferIn[bufferPointer++] = (sampleRight << 16) | (sampleLeft & 0xFFFF);
-
-    // Handle a full buffer
-    if (bufferPointer == bufferSize)
-        swapBuffers();*/
+    // Non-blocking SPSC push to the ring buffer (drop newest on overrun)
+    size_t w = writePos.load(std::memory_order_relaxed);
+    size_t nextW = (w + 1) & RING_BUFFER_MASK;
+    if (nextW != readPos.load(std::memory_order_acquire))
+    {
+        ringBuffer[w] = sample;
+        writePos.store(nextW, std::memory_order_release);
+    }*/
 }
 
 void Spu::runSample()
 {
-   /* int64_t mixerLeft = 0, mixerRight = 0;
+    int64_t mixerLeft = 0, mixerRight = 0;
     int64_t channelsLeft[2] = {}, channelsRight[2] = {};
 
     // Mix the sound channels
@@ -673,14 +637,16 @@ void Spu::runSample()
     sampleLeft  = (sampleLeft  - 0x200) << 5;
     sampleRight = (sampleRight - 0x200) << 5;
 
-    if (bufferSize == 0) return;
+    uint32_t sample = ((uint32_t)(sampleRight & 0xFFFF) << 16) | (uint32_t)(sampleLeft & 0xFFFF);
 
-    // Write the samples to the buffer
-    bufferIn[bufferPointer++] = (sampleRight << 16) | (sampleLeft & 0xFFFF);
-
-    // Handle a full buffer
-    if (bufferPointer == bufferSize)
-        swapBuffers();*/
+    // Non-blocking SPSC push to the ring buffer (drop newest on overrun)
+    size_t w = writePos.load(std::memory_order_relaxed);
+    size_t nextW = (w + 1) & RING_BUFFER_MASK;
+    if (nextW != readPos.load(std::memory_order_acquire))
+    {
+        ringBuffer[w] = sample;
+        writePos.store(nextW, std::memory_order_release);
+    }
 }
 
 void Spu::swapBuffers()
@@ -715,7 +681,7 @@ void Spu::swapBuffers()
 void Spu::startChannel(int channel)
 {
     // Reload the channel's internal registers
-    /*soundCurrent[channel] = soundSad[channel];
+    soundCurrent[channel] = soundSad[channel];
     soundTimers[channel] = soundTmr[channel];
 
     switch ((soundCnt[channel] & 0x60000000) >> 29) // Format
@@ -744,7 +710,7 @@ void Spu::startChannel(int channel)
     }
 
     // Enable the channel
-    enabled |= BIT(channel);*/
+    enabled |= BIT(channel);
 }
 
 void Spu::gbaFifoTimer(int timer)
@@ -923,7 +889,7 @@ void Spu::writeGbaFifoB(uint32_t mask, uint32_t value)
 
 void Spu::writeSoundCnt(int channel, uint32_t mask, uint32_t value)
 {
-    /*bool enable = (!(soundCnt[channel] & BIT(31)) && (value & BIT(31)));
+    bool enable = (!(soundCnt[channel] & BIT(31)) && (value & BIT(31)));
 
     // Write to one of the SOUNDCNT registers
     mask &= 0xFF7F837F;
@@ -933,13 +899,13 @@ void Spu::writeSoundCnt(int channel, uint32_t mask, uint32_t value)
     if (enable && (mainSoundCnt & BIT(15)) && (soundSad[channel] != 0 || ((soundCnt[channel] & 0x60000000) >> 29) == 3))
         startChannel(channel);
     else if (!(soundCnt[channel] & BIT(31)))
-        enabled &= ~BIT(channel);*/
+        enabled &= ~BIT(channel);
 }
 
 void Spu::writeSoundSad(int channel, uint32_t mask, uint32_t value)
 {
     // Write to one of the SOUNDSAD registers
-    /*mask &= 0x07FFFFFC;
+    mask &= 0x07FFFFFC;
     soundSad[channel] = (soundSad[channel] & ~mask) | (value & mask);
 
     // Restart the channel if the source address is valid and the other conditions are met
@@ -949,31 +915,31 @@ void Spu::writeSoundSad(int channel, uint32_t mask, uint32_t value)
             startChannel(channel);
         else
             enabled &= ~BIT(channel);
-    }*/
+    }
 }
 
 void Spu::writeSoundTmr(int channel, uint16_t mask, uint16_t value)
 {
     // Write to one of the SOUNDTMR registers
-    //soundTmr[channel] = (soundTmr[channel] & ~mask) | (value & mask);
+    soundTmr[channel] = (soundTmr[channel] & ~mask) | (value & mask);
 }
 
 void Spu::writeSoundPnt(int channel, uint16_t mask, uint16_t value)
 {
     // Write to one of the SOUNDPNT registers
-    //soundPnt[channel] = (soundPnt[channel] & ~mask) | (value & mask);
+    soundPnt[channel] = (soundPnt[channel] & ~mask) | (value & mask);
 }
 
 void Spu::writeSoundLen(int channel, uint32_t mask, uint32_t value)
 {
     // Write to one of the SOUNDLEN registers
-    /*mask &= 0x003FFFFF;
-    soundLen[channel] = (soundLen[channel] & ~mask) | (value & mask);*/
+    mask &= 0x003FFFFF;
+    soundLen[channel] = (soundLen[channel] & ~mask) | (value & mask);
 }
 
 void Spu::writeMainSoundCnt(uint16_t mask, uint16_t value)
 {
-    /*bool enable = (!(mainSoundCnt & BIT(15)) && (value & BIT(15)));
+    bool enable = (!(mainSoundCnt & BIT(15)) && (value & BIT(15)));
 
     // Write to the main SOUNDCNT register
     mask &= 0xBF7F;
@@ -992,7 +958,7 @@ void Spu::writeMainSoundCnt(uint16_t mask, uint16_t value)
     {
         // Disable all channels if the master enable is turned off
         enabled = 0;
-    }*/
+    }
 }
 
 void Spu::writeSoundBias(uint16_t mask, uint16_t value)
@@ -1005,31 +971,31 @@ void Spu::writeSoundBias(uint16_t mask, uint16_t value)
 void Spu::writeSndCapCnt(int channel, uint8_t value)
 {
     // Start the capture if the enable bit changes from 0 to 1
-    /*if (!(sndCapCnt[channel] & BIT(7)) && (value & BIT(7)))
+    if (!(sndCapCnt[channel] & BIT(7)) && (value & BIT(7)))
     {
         sndCapCurrent[channel] = sndCapDad[channel];
         sndCapTimers[channel] = soundTmr[1 + (channel << 1)];
     }
 
     // Write to one of the SNDCAPCNT registers
-    sndCapCnt[channel] = (value & 0x8F);*/
+    sndCapCnt[channel] = (value & 0x8F);
 }
 
 void Spu::writeSndCapDad(int channel, uint32_t mask, uint32_t value)
 {
     // Write to one of the SNDCAPDAD registers
-    /*mask &= 0x07FFFFFC;
+    mask &= 0x07FFFFFC;
     sndCapDad[channel] = (sndCapDad[channel] & ~mask) | (value & mask);
 
     // Restart the capture
     sndCapCurrent[channel] = sndCapDad[channel];
-    sndCapTimers[channel] = soundTmr[1 + (channel << 1)];*/
+    sndCapTimers[channel] = soundTmr[1 + (channel << 1)];
 }
 
 void Spu::writeSndCapLen(int channel, uint16_t mask, uint16_t value)
 {
     // Write to one of the SNDCAPLEN registers
-    //sndCapLen[channel] = (sndCapLen[channel] & ~mask) | (value & mask);
+    sndCapLen[channel] = (sndCapLen[channel] & ~mask) | (value & mask);
 }
 
 uint8_t Spu::readGbaSoundCntL(int channel)

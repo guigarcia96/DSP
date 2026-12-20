@@ -35,6 +35,7 @@ class Spu
         ~Spu();
 
         uint32_t *getSamples(int count);
+        void readSamples(uint32_t *out, int count);
 
         void runGbaSample();
         void runSample();
@@ -81,10 +82,12 @@ class Spu
     private:
         Core *core;
 
-        uint32_t *bufferIn = nullptr, *bufferOut = nullptr;
-        int bufferSize = 0, bufferPointer = 0;
-
-        bool ready;
+        static constexpr size_t RING_BUFFER_SIZE = 8192;
+        static constexpr size_t RING_BUFFER_MASK = RING_BUFFER_SIZE - 1;
+        uint32_t ringBuffer[RING_BUFFER_SIZE] = {};
+        std::atomic<size_t> writePos{0};
+        std::atomic<size_t> readPos{0};
+        uint32_t lastSample = 0;
 
         int gbaFrameSequencer = 0;
         int gbaSoundTimers[4] = {};

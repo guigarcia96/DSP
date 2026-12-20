@@ -178,6 +178,13 @@ void Core::runNdsFrame()
 
             if (gpu3D.shouldRun()) gpu3D.runCycle();
 
+            // Produce one SPU sample every ~512 ARM7 cycles (~32.768 kHz)
+            if (++spuTimer >= 512)
+            {
+                spuTimer = 0;
+                spu.runSample();
+            }
+
             //Stop the loop if both halted
             if (!interpreter[0].shouldRun() && !interpreter[1].shouldRun())
                 break;
