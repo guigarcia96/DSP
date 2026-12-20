@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <chrono>
 
 #include <psppower.h>
 #include <pspdebug.h>
@@ -58,6 +59,7 @@ ScreenLayout layout;
 Core *core;
 
 int memory = 7;
+bool saveSizeChanged = false;
 
 const u16 pspKEY[12] =
   { PSP_CTRL_CIRCLE,    //A
@@ -127,14 +129,14 @@ void ROM_CHOOSER()
 
 				if(pad.Buttons & PSP_CTRL_RTRIGGER)
 				{
-					memory++;
-					if (memory > 9) memory = 9;
+					if (memory < 9) memory++;
+					saveSizeChanged = true;
 				}
 
 				if(pad.Buttons & PSP_CTRL_LTRIGGER)
 				{
-					memory--;
-					if (memory <= 0) memory = 0;
+					if (memory > 0) memory--;
+					saveSizeChanged = true;
 				}
 
 				if(pad.Buttons & PSP_CTRL_LEFT){
@@ -211,8 +213,8 @@ void Manager(){
 	  }
 
 	if(pad.Buttons & PSP_CTRL_HOME){
-		KILL_ME();
-		sceKernelExitGame();
+		running = false;
+		return;
 	}
 
 	for(int i=0;i<12;i++) {
@@ -244,13 +246,29 @@ int selectionToSize(int selection)
 
 void runCore(void *args)
 {
-	core->cartridge.resizeNdsSave(selectionToSize(memory));
-        
+    if (saveSizeChanged)
+        core->cartridge.resizeNdsSave(selectionToSize(memory));
+
+    auto lastSaveTime = std::chrono::steady_clock::now();
+
     // Run the emulator
     while (running){
         core->runFrame();
         Manager();
+
+        // Flush the save periodically so progress survives crashes or power loss
+        auto now = std::chrono::steady_clock::now();
+        if (now - lastSaveTime >= std::chrono::seconds(5)) {
+            core->cartridge.writeSave();
+            lastSaveTime = now;
+        }
     }
+
+    // Stop the Media Engine, flush the save and destroy the core before exiting
+    KILL_ME();
+    core->cartridge.writeSave();
+    delete core;
+    core = nullptr;
 }
 
 int screenFilter = 0;

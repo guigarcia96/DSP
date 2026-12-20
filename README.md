@@ -5,8 +5,8 @@
 [NooDS](https://github.com/Hydr8gon/NooDS) emulator core to the PSP.
 This fork is maintained at [guigarcia96/DSP](https://github.com/guigarcia96/DSP).
 
-> **Status:** experimental, work in progress. The 2D renderer works, but 3D
-> rendering, audio and save persistence are not implemented yet. See
+> **Status:** experimental, work in progress. The 2D renderer and save files
+> work, but 3D rendering and audio are not implemented yet. See
 > [Known limitations](#known-limitations).
 
 ## Features
@@ -14,6 +14,7 @@ This fork is maintained at [guigarcia96/DSP](https://github.com/guigarcia96/DSP)
 - Direct boot of Nintendo DS ROMs (`.nds`).
 - Software 2D rendering accelerated with the PSP Media Engine.
 - ROM chooser with icons extracted from each ROM.
+- Persistent `.sav` files written every few seconds and on exit via Home.
 - PSP controls mapped to Nintendo DS buttons, plus a touch-screen pointer
   controlled by the analog stick.
 - Separate builds for PSP Slim/2000 and newer (64 MB) and PSP Fat/1000 (32 MB).
@@ -23,8 +24,6 @@ This fork is maintained at [guigarcia96/DSP](https://github.com/guigarcia96/DSP)
 - 3D rendering is not hooked up yet; games that use the 3D engine will show
   missing or black 3D layers.
 - Sound is disabled.
-- Saves are not written yet, and the save-size selection in the ROM chooser has
-  no effect.
 - The ROM chooser only shows icons, not game names, and there is no settings
   screen.
 - GBA mode and Wi-Fi are not available.
@@ -91,8 +90,9 @@ docker run --rm -v "$PWD:/src" -w /src/psp pspdev/pspdev:latest \
 | Home | Exit |
 
 In the ROM chooser, use the D-pad to move the selection, Cross to start the
-selected ROM and Home to exit. L and R change the save-size label, but the
-selection is not applied yet.
+selected ROM and Home to exit. L and R select the save-file size for the next
+launch: 0, 0.5 KB, 8 KB, 32 KB, 64 KB, 128 KB, 256 KB, 512 KB (default),
+1024 KB or 8192 KB. The save is stored as a `.sav` file next to the ROM.
 
 ## Credits and license
 

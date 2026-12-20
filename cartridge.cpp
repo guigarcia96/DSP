@@ -231,10 +231,16 @@ void Cartridge::writeSave()
         FILE *ndsSaveFile = fopen(ndsSaveName.c_str(), "wb");
         if (ndsSaveFile)
         {
+            bool written = true;
             if (ndsSaveSize > 0)
-                fwrite(ndsSave, sizeof(uint8_t), ndsSaveSize, ndsSaveFile);
-            fclose(ndsSaveFile);
-            ndsSaveDirty = false;
+            {
+                if (!ndsSave || fwrite(ndsSave, sizeof(uint8_t), ndsSaveSize, ndsSaveFile) != (size_t)ndsSaveSize)
+                    written = false;
+            }
+            if (fclose(ndsSaveFile) != 0)
+                written = false;
+            if (written)
+                ndsSaveDirty = false;
         }
     }
 
@@ -284,6 +290,29 @@ void Cartridge::trimRom(uint8_t **rom, int *romSize, std::string *romName)
 
 void Cartridge::resizeSave(int newSize, uint8_t **save, int *saveSize, bool *saveDirty)
 {
+    // Do nothing if the size is invalid or unchanged
+    if (newSize < 0 || (*saveSize == newSize && (newSize == 0 || *save)))
+        return;
+
+    uint8_t *newSave = nullptr;
+
+    if (newSize > 0)
+    {
+        newSave = new uint8_t[newSize];
+        int copySize = (*save && *saveSize > 0) ? ((*saveSize < newSize) ? *saveSize : newSize) : 0;
+
+        // Copy as much of the old save as possible and fill any extra space with 0xFF
+        if (copySize > 0)
+            memcpy(newSave, *save, copySize * sizeof(uint8_t));
+        if (newSize > copySize)
+            memset(&newSave[copySize], 0xFF, (newSize - copySize) * sizeof(uint8_t));
+    }
+
+    delete[] *save;
+    *save = newSave;
+    *saveSize = newSize;
+    if (saveDirty)
+        *saveDirty = true;
 }
 
 uint8_t Cartridge::gbaEepromRead()
@@ -452,7 +481,7 @@ void Cartridge::writeAuxSpiData(bool cpu, uint8_t value)
                         else
                         {
                             // On writes 3+, read data from the save and send it back
-                            auxSpiData[cpu] = (auxAddress[cpu] < 0x200) ? ndsSave[auxAddress[cpu]] : 0;
+                            auxSpiData[cpu] = (ndsSave && auxAddress[cpu] < (uint32_t)ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;
                             auxAddress[cpu]++;
                         }
                         break;
@@ -469,7 +498,7 @@ void Cartridge::writeAuxSpiData(bool cpu, uint8_t value)
                         else
                         {
                             // On writes 3+, read data from the save and send it back
-                            auxSpiData[cpu] = (auxAddress[cpu] < 0x200) ? ndsSave[auxAddress[cpu]] : 0;
+                            auxSpiData[cpu] = (ndsSave && auxAddress[cpu] < (uint32_t)ndsSaveSize) ? ndsSave[auxAddress[cpu]] : 0;
                             auxAddress[cpu]++;
                         }
                         break;
@@ -486,7 +515,7 @@ void Cartridge::writeAuxSpiData(bool cpu, uint8_t value)
                         else
                         {
                             // On writes 3+, write data to the save
-                            if (auxAddress[cpu] < 0x200)
+                            if (ndsSave && auxAddress[cpu] < (uint32_t)ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
@@ -509,7 +538,7 @@ void Cartridge::writeAuxSpiData(bool cpu, uint8_t value)
                         else
                         {
                             // On writes 3+, write data to the save
-                            if (auxAddress[cpu] < 0x200)
+                            if (ndsSave && auxAddress[cpu] < (uint32_t)ndsSaveSize)
                             {
                                 ndsSave[auxAddress[cpu]] = value;
                                 ndsSaveDirty = true;
